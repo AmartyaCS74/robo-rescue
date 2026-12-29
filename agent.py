@@ -11,7 +11,9 @@ MAPS=[
     {"name":"Old Town","description":"Earthquake response in a damaged residential block.",
      "grid":["B..#...F",".#.#.#..","...C.#.V","#.##....","...F.##.",".#...C..",".###.#.V","........"]},
     {"name":"Industrial District","description":"Rescue workers from an industrial zone after an earthquake.",
-     "grid":["B...#...","##..#V..","..C.F...","..##.##.","V....#..",".##..C..","..F.###.","........"]}
+     "grid":["B...#...","##..#V..","..C.F...","..##.##.","V....#..",".##..C..","..F.###.","........"]},
+    {"name":"Nightfall District","description":"Night rescue in a blackout-stricken city block. Locate both SOS beacons.",
+     "grid":["B...#..F",".#C.#.V.","...#....",".#...##.",".F.#.C..",".##..#..","V...#...","........"]}
 ]
 ALPHA=.22
 GAMMA=.96
@@ -167,7 +169,7 @@ def main():
     p.add_argument("--train",type=int,metavar="EPISODES_PER_LEVEL")
     p.add_argument("--output",default="model.js")
     p.add_argument("--model",default="model.js")
-    p.add_argument("--level",type=int,choices=(1,2),default=1)
+    p.add_argument("--level",type=int,choices=range(1,len(MAPS)+1),default=1)
     p.add_argument("--manual",action="store_true")
     a=p.parse_args()
     if a.train:

@@ -4,12 +4,16 @@ CSE 4111 Artificial Intelligence Lab | Experiment 7
 WINDOWS OFFLINE DEMO
 1. Right-click Robo_Rescue_Source.zip > Extract All.
 2. Open the extracted folder and double-click index.html (Chrome or Edge).
-3. Select Old Town or Industrial District. Default is trained AI.
+3. Open Missions and deploy to Old Town, Industrial District, or Nightfall
+   District. Play opens the control screen; default mode is trained AI.
 4. Click Start to watch autonomous evacuation. Pause or Step AI to inspect
    the Q-values. Select Manual for arrow keys/WASD or directional buttons.
    Click an adjacent tile on the map in manual mode if desired.
-5. Compare Trained AI with Random Agent. Explore learning & evaluation
-   dashboard and use Live Training Lab to train another Q-table in the browser.
+5. Challenge AI: play a head-to-head race on identical maps and initial
+   batteries. Each human move advances the independently simulated AI once.
+   Route hint previews the next 10 trained-policy actions outside challenge.
+6. Open Results to compare Trained AI with Random Agent. Open Training Lab
+   to view the Python learning curve and use Live Training Lab to train another Q-table in the browser.
    The Python-trained table is unchanged.
 
 PYTHON DEMO
@@ -17,9 +21,10 @@ Open CMD in the extracted folder: select the File Explorer address bar,
 type cmd and press Enter. Python 3.10+ required, no third-party packages.
     python agent.py --level 1
     python agent.py --level 2
+    python agent.py --level 3
     python agent.py --level 1 --manual
 
-RETRAIN (40,000 episodes per mission, 80,000 total)
+RETRAIN (40,000 episodes per mission, 120,000 total)
     python agent.py --train 40000 --output model.js
 Refresh index.html after training. This regenerates the real model and
 measured evaluation. Expected run time varies by computer. Run tests:

@@ -3,6 +3,8 @@ const E=window.Engine,D=window.ROBO_DATA,$=id=>document.getElementById(id);
 const fmt=v=>Number(v).toLocaleString('en-US'),round=v=>Math.round(v*100)/100,percent=v=>Math.round(v/vmax*100),vmax=E.BATTERY_MAX;
 const canvas=$('map'),ctx=canvas.getContext('2d'),chart=$('chart'),cg=chart.getContext('2d');
 let level=0,spec=D.levels[0],env=E.env(spec),state=E.initial(env),turn=0,total=0,lastReward=null,done=false,running=false,timer=null,phase='Ready',path=[env.base],heading=1,lastDecision=null,logs=[],training=false,trainingToken=0;
+let raceEnabled=false,rival=null,routeOn=false,moveAnim=null,noticeUntil=0;
+const countSaved=mask=>mask.toString(2).replace(/0/g,'').length;
 const labs=D.levels.map((_,i)=>({q:{},visits:{},episodes:0,rng:E.seeded(4111+i),evaluation:null,history:[]}));
 const colors={cyan:'#75e9d6',green:'#70d5a1',amber:'#f4bd64',fire:'#ef8651',blue:'#69c4fa'};
 function line(c,x1,y1,x2,y2,color,width=1){c.strokeStyle=color;c.lineWidth=width;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke();}
@@ -12,7 +14,7 @@ function text(c,str,x,y,size,color,weight='600',align='center'){c.fillStyle=colo
 const texture=Array.from({length:64},(_,i)=>{let rng=E.seeded(i*932+813);return Array.from({length:14},()=>[rng(),rng(),rng(),rng()]);});
 function polygon(c,pts,fill,stroke=null,w=1){c.beginPath();c.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)c.lineTo(...pts[i]);c.closePath();c.fillStyle=fill;c.fill();if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke();}}
 function ground(x,y,tile,i){
- const k=100;let tone=tile==='#'?'#3c4448':i%2?'#343e43':'#374247';rect(ctx,x,y,k,k,tone);
+ const k=100;let tone=level===2?(tile==='#'?'#252f40':i%2?'#15263d':'#1c2c44'):(tile==='#'?'#3c4448':i%2?'#343e43':'#374247');rect(ctx,x,y,k,k,tone);
  // Worn asphalt and fine tile boundaries make movement states explicit.
  for(const [a,b,c,d] of texture[i]){rect(ctx,x+a*94+2,y+b*94+2,1+c*4,1+d*3,c>.5?'#53606568':'#202b326e');}
  line(ctx,x+1,y+99,x+99,y+99,'#61707958');line(ctx,x+99,y+1,x+99,y+99,'#18262eaa');
@@ -77,21 +79,56 @@ function robot(x,y,carry,t){
  rect(ctx,-8,-23,16,5,'#58e3d1',null,3);rect(ctx,-10,13,20,5,'#f8b857',null,3);cir(ctx,0,1,5,'#1c4746');cir(ctx,0,1,2,'#74e5d0');
  ctx.restore();if(carry){cir(ctx,x+74,y+22,12,'#f5c46b','#402e15',2);text(ctx,'S'+carry,x+74,y+22,10,'#2a251f','900');}
 }
+function drawTrail(points,color,dash,width=3){
+ if(points.length<2)return;ctx.save();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.beginPath();points.forEach((p,i)=>{const x=p%8*100+50,y=Math.floor(p/8)*100+50;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();ctx.restore();
+}
+function routeHint(){
+ let st=state,route=[st[0]],seen=new Set();
+ for(let j=0;j<10;j++){let k=E.key(st);if(seen.has(k))break;seen.add(k);let r=E.step(env,st,E.greedy(E.values(spec.q,st)));st=r.s;route.push(st[0]);if(r.done)break;}return route;
+}
 function draw(now=0){
  const t=now;ctx.clearRect(0,0,800,800);
  for(let i=0;i<env.tiles.length;i++){let x=i%8*100,y=Math.floor(i/8)*100,c=env.tiles[i];ground(x,y,c,i);if(c==='#')rubble(x,y,i);else if(c==='F')flame(x,y,t,i);else if(c==='B')base(x,y);else if(c==='C')charge(x,y);}
+ if(level===2){let g=ctx.createRadialGradient(400,400,100,400,400,580);g.addColorStop(0,'#070d2400');g.addColorStop(1,'#050b2688');rect(ctx,0,0,800,800,g);}
+ if(routeOn&&!done)drawTrail(routeHint(),'#ffd575ec',[10,8],5);
+ if(rival){drawTrail(rival.trail.slice(-20),'#ba95ffb0',[4,8],4);let q=rival.s[0],x=q%8*100+50,y=Math.floor(q/8)*100+50;cir(ctx,x,y,36,'#a280f533','#bd9bff',3);rect(ctx,x-24,y-13,48,26,'#28213d','#ba95ff',5);text(ctx,'AI',x,y,15,'#e7d8ff','900');}
  // Actual traveled path (not a planned route): dotted cyan track on traversable cells.
  if(path.length>1){ctx.save();ctx.globalAlpha=.5;ctx.setLineDash([6,9]);ctx.strokeStyle='#a1ffed';ctx.lineWidth=3;ctx.lineCap='round';ctx.beginPath();const route=path.slice(-20);route.forEach((p,i)=>{let x=p%8*100+50,y=Math.floor(p/8)*100+50;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();ctx.restore();}
  env.survivors.forEach((pos,i)=>{if(!(state[1]>>i&1)&&state[2]!==i+1)survivor(pos%8*100,Math.floor(pos/8)*100,i+1,t);});
- let p=state[0];robot(p%8*100,Math.floor(p/8)*100,state[2],t);
+ let p=state[0],x=p%8*100,y=Math.floor(p/8)*100;
+ if(moveAnim){let a=Math.min(1,Math.max(0,(now-moveAnim.start)/moveAnim.duration)),f=a*a*(3-2*a);x=moveAnim.x+(x-moveAnim.x)*f;y=moveAnim.y+(y-moveAnim.y)*f;if(a>=1)moveAnim=null;}
+ if(level===2){let glow=ctx.createRadialGradient(x+50,y+50,5,x+50,y+50,150);glow.addColorStop(0,'#8fe9ff38');glow.addColorStop(1,'#8fe9ff00');rect(ctx,x-110,y-110,320,320,glow);}
+ cir(ctx,x+50,y+50,43+Math.sin(t/230)*4,'#00000000','#80f5db55',2);robot(x,y,state[2],t);
+ if(now>noticeUntil)$('live-event').hidden=true;
 }
 let lastFrame=0;
-function anim(t){if(t-lastFrame>80){draw(t);lastFrame=t;}requestAnimationFrame(anim);}
+function anim(t){if(!$('view-play').hidden&&t-lastFrame>33){draw(t);lastFrame=t;}requestAnimationFrame(anim);}
 requestAnimationFrame(anim);
 function qSource(){return $('mode').value==='lab'?labs[level].q:spec.q;}
 function visitSource(){return $('mode').value==='lab'?labs[level].visits:spec.visits;}
 function addLog(msg,kind=''){logs.unshift({turn,msg,kind});logs=logs.slice(0,80);renderLog();}
 function renderLog(){$('log').innerHTML=logs.map(x=>'<div class="log-item '+x.kind+'"><span>'+String(x.turn).padStart(2,'0')+'</span><p>'+x.msg+'</p></div>').join('');}
+function raceText(){
+ if(!rival)return '';
+ let youWin=state[1]===env.all,aiWin=rival.s[1]===env.all;
+ if(youWin&&aiWin)return turn===rival.moves?'Tie — both rescued everyone in the same moves.':turn<rival.moves?'You win!':'AI wins — it finished first.';
+ if(youWin)return 'You win! Everyone evacuated.';
+ if(aiWin)return 'AI wins — it finished in '+rival.moves+' moves.';
+ if(done)return rival.done?'Both missions ended without a full rescue.':'Your mission ended; AI rescued '+countSaved(rival.s[1])+' so far.';
+ if(rival.done)return 'AI mission ended. Finish your rescue to win!';
+ return turn?'Rescue race in progress.':'Both robots ready.';
+}
+function renderRace(){
+ $('race-panel').hidden=!raceEnabled;
+ $('challenge').textContent=raceEnabled?'Exit challenge':'⚑ Challenge AI';
+ $('challenge').setAttribute('aria-pressed',String(raceEnabled));
+ $('route-toggle').setAttribute('aria-pressed',String(routeOn));$('route-toggle').textContent=routeOn?'Hide route':'Route hint';
+ $('route-toggle').disabled=raceEnabled||training;$('challenge').disabled=running||training;
+ $('briefing-text').textContent=raceEnabled?'Your robot is cyan. Rival is purple. Use arrow keys / WASD.':routeOn?'Amber dashed line: next 10 actions of the trained policy.':level===2?'Blackout mission: emergency lights are active. Rescue both survivors.':'Start the trained agent or challenge it in manual mode.';
+ if(!rival)return;
+ $('you-race').textContent=countSaved(state[1])+' / 2';$('ai-race').textContent=countSaved(rival.s[1])+' / 2';
+ $('you-score').textContent=turn+' moves · '+total+' reward';$('ai-score').textContent=rival.moves+' moves · '+rival.reward+' reward';$('race-status').textContent=raceText();
+}
 function render(){
  const [p,mask,carry,b]=state,n=mask.toString(2).replace(/0/g,'').length, pct=Math.round(b/18*100);
  $('coords').textContent='R'+(Math.floor(p/8)+1)+' · C'+(p%8+1);$('rescued').textContent=n;$('reward').textContent=total;$('remaining').textContent=E.LIMIT-turn;
@@ -103,12 +140,12 @@ function render(){
  $('mission-state').innerHTML='<i></i>'+phase;$('mission-state').classList.toggle('failed',done&&mask!==env.all);
  $('phase').textContent=done?(mask===env.all?'Complete':'Terminated'):running?'In progress':turn?'Paused / ready':'Standby';
  const manual=$('mode').value==='manual';$('manual').hidden=!manual;$('start').hidden=manual;$('step').hidden=manual;
- $('start').disabled=done||training;$('step').disabled=done||running||training;$('start').textContent=running?'Ⅱ Pause AI':'Start';
+ $('start').disabled=done||training;$('step').disabled=done||running||training;$('start').textContent=running?'Pause':'Start';
  $('mode').disabled=running||training;$('mission').disabled=running||training;$('energy').disabled=running||training;
  $('manual').querySelectorAll('button').forEach(b=>b.disabled=done||training);
  $('agent-label').textContent=manual?'Manual':$('mode').value==='random'?'Random':$('mode').value==='lab'?'Lab Q-table':'Q-Learning';
- $('end-overlay').hidden=!done;if(done){let ok=mask===env.all;$('end-icon').textContent=ok?'✓':'!';$('end-icon').style.background=ok?'#20534c':'#673c36';$('end-icon').style.color=ok?'#75e9d6':'#ffc09d';$('end-title').textContent=ok?'Mission accomplished':'Mission ended';$('end-copy').textContent=n+' / '+env.survivors.length+' survivors evacuated in '+turn+' moves. Total reward: '+total+'.';}
- showQ();
+ $('end-overlay').hidden=!done;if(done){let ok=mask===env.all;$('end-icon').textContent=ok?'✓':'!';$('end-icon').style.background=ok?'#20534c':'#673c36';$('end-icon').style.color=ok?'#75e9d6':'#ffc09d';$('end-title').textContent=ok?'Mission accomplished':'Mission ended';$('end-copy').textContent=n+' / '+env.survivors.length+' survivors evacuated in '+turn+ ' moves. Total reward: '+total+'.'+(rival?' '+raceText():'');}
+ renderRace();showQ();
 }
 function showQ(){
  const manual=$('mode').value==='manual',random=$('mode').value==='random';
@@ -121,12 +158,19 @@ function showQ(){
 function stop(){running=false;if(timer!==null){clearTimeout(timer);timer=null;}}
 function reset(){
  stop();state=E.initial(env,Number($('energy').value));turn=0;total=0;lastReward=null;done=false;phase='Ready';path=[env.base];heading=1;lastDecision=null;logs=[];
+ moveAnim=null;noticeUntil=0;
+ rival=raceEnabled?{s:E.initial(env,Number($('energy').value)),moves:0,reward:0,done:false,trail:[env.base]}:null;
  addLog('Robot ready at evacuation base.');render();
 }
 function execute(a){
  if(done||training)return;
  let old=state,values=E.values(qSource(),old).slice();lastDecision={s:old,values,a};
  let result=E.step(env,state,a);turn++;if(turn>=E.LIMIT&&!result.done){result.r-=35;result.done=true;result.event+='; Step limit';}
+ if(rival&&!rival.done){let rr=E.step(env,rival.s,E.greedy(E.values(spec.q,rival.s)));rival.moves++;if(rival.moves>=E.LIMIT&&!rr.done){rr.r-=35;rr.done=true;}rival.s=rr.s;rival.reward+=rr.r;rival.done=rr.done;if(rival.trail.at(-1)!==rr.s[0])rival.trail.push(rr.s[0]);}
+ if(old[0]!==result.s[0])moveAnim={x:old[0]%8*100,y:Math.floor(old[0]/8)*100,start:performance.now(),duration:running?Math.min(180,Number($('speed').value)*.8):140};
+ if(result.event.includes('picked up')||result.event.includes('evacuated')||result.event.includes('Fire')||result.event.includes('depleted')||result.event.includes('Low battery recharged')){
+  $('live-event').textContent=result.event.split('; ').join(' · ');$('live-event').classList.toggle('danger',result.r<0);$('live-event').hidden=false;noticeUntil=performance.now()+1900;
+ }
  state=result.s;lastReward=result.r;total+=result.r;done=result.done;heading=a;if(path.at(-1)!==state[0])path.push(state[0]);
  let kind=lastReward>0?'good':lastReward<-5?'bad':'';
  addLog(E.NAMES[a]+' · '+result.event+' · '+(lastReward>0?'+':'')+lastReward,kind);
@@ -138,10 +182,12 @@ function tick(){if(!running||done)return;aiMove();if(running&&!done)timer=setTim
 $('start').onclick=()=>{if(running){stop();phase='Paused';render();}else if(!done&&!training){running=true;phase='Active';render();tick();}};
 $('step').onclick=()=>{if(!running&&!done&&!training)aiMove();};
 $('restart').onclick=reset;$('retry').onclick=reset;$('clear').onclick=()=>{logs=[];renderLog();};
-$('mode').onchange=reset;$('energy').onchange=reset;
+$('mode').onchange=()=>{raceEnabled=false;reset();};$('energy').onchange=reset;
+$('challenge').onclick=()=>{raceEnabled=!raceEnabled;routeOn=false;$('mode').value=raceEnabled?'manual':'trained';reset();if(raceEnabled)canvas.focus({preventScroll:true});};
+$('route-toggle').onclick=()=>{if(!raceEnabled){routeOn=!routeOn;render();}};
 $('mission').onchange=()=>{level=Number($('mission').value);spec=D.levels[level];env=E.env(spec);$('map-title').textContent=spec.name;$('map-description').textContent=spec.description;document.querySelector('.map-overlay span').textContent='SECTOR 0'+(level+1);reset();showTraining();showLab();};
 document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>execute(Number(b.dataset.move)));
-document.addEventListener('keydown',e=>{if($('mode').value!=='manual'||done||training||e.target.matches('select,button,input,textarea'))return;const key=e.key.toLowerCase(),a={arrowup:0,w:0,arrowright:1,d:1,arrowdown:2,s:2,arrowleft:3,a:3}[key];if(a!==undefined){e.preventDefault();execute(a);}});
+document.addEventListener('keydown',e=>{if($('view-play').hidden||$('mode').value!=='manual'||done||training||e.target.matches('select,input,textarea'))return;const key=e.key.toLowerCase(),a={arrowup:0,w:0,arrowright:1,d:1,arrowdown:2,s:2,arrowleft:3,a:3}[key];if(a!==undefined){e.preventDefault();execute(a);}});
 canvas.addEventListener('click',e=>{if($('mode').value!=='manual'||done||training)return;const r=canvas.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)/r.width*8),y=Math.floor((e.clientY-r.top)/r.height*8),p=y*8+x;let i=env.neighbors[state[0]].findIndex(n=>n===p&&n!==state[0]);if(i>=0)execute(i);});
 function showTraining(){
  $('episodes').textContent=fmt(spec.episodes);$('learned').textContent=fmt(spec.states);$('updates').textContent=fmt(spec.updates);
@@ -178,3 +224,62 @@ $('train').onclick=()=>{
 };
 $('lab-reset').onclick=()=>{labs[level]={q:{},visits:{},episodes:0,rng:E.seeded(4111+level),evaluation:null,history:[]};showLab(0);showQ();};
 reset();showTraining();showLab();
+
+// Single-file-friendly screen navigation. Mission and learned state stay in memory.
+const screenNames=['home','missions','play','training','results','guide'];
+let currentScreen='home';
+const missionPickers=[...document.querySelectorAll('[data-level-picker]')];
+function syncMissionPickers(){
+  missionPickers.forEach(el=>{el.value=String(level);el.disabled=running||training;});
+  const lab=labs[level];
+  $('play-lab').disabled=training||lab.episodes===0;
+  document.querySelectorAll('[data-launch]').forEach(b=>b.disabled=training);
+}
+const originalMissionChange=$('mission').onchange;
+$('mission').onchange=()=>{if(training){$('mission').value=String(level);return;}originalMissionChange();syncMissionPickers();};
+missionPickers.forEach(el=>el.addEventListener('change',()=>{$('mission').value=el.value;$('mission').onchange();}));
+const oldRender=render;
+render=function(){oldRender();syncMissionPickers();};
+const oldShowLab=showLab;
+showLab=function(progress=null){oldShowLab(progress);syncMissionPickers();};
+function showScreen(){
+  const requested=location.hash.slice(1).toLowerCase();
+  const next=screenNames.includes(requested)?requested:'home';
+  if(next!=='play'&&running){stop();phase='Paused';render();}
+  currentScreen=next;
+  document.querySelectorAll('[data-screen]').forEach(el=>el.hidden=el.dataset.screen!==next);
+  document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===next;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+  if(next==='training')drawChart();
+  syncMissionPickers();
+  window.scrollTo(0,0);
+}
+function navigate(name){if(location.hash==='#'+name)showScreen();else location.hash=name;}
+function launchMission(n,mode='trained'){
+ if(training)return;
+ stop();raceEnabled=false;routeOn=false;$('mode').value=mode;$('mission').value=String(n);$('mission').onchange();navigate('play');
+}
+const terrainNames={'#':'rubble','B':'base','C':'charger','V':'survivor','F':'fire','.':'road'};
+function populateMiniMap(el,mission){
+ const chars=mission.grid.join('');let survivor=0;
+ el.innerHTML=[...chars].map((ch,i)=>{
+  const symbol=ch==='B'?'✚':ch==='C'?'ϟ':ch==='V'?'SOS':ch==='F'?'▲':'';
+  const subtitle=ch==='V'?' data-survivor="'+(++survivor)+'"':'';
+  return '<span class="mini-tile tile-'+terrainNames[ch]+'"'+subtitle+' style="--tile-index:'+i+'"><b>'+symbol+'</b></span>';
+ }).join('');
+}
+function missionCards(target,full){
+ const types=['Earthquake · Residential','Earthquake · Industrial','Blackout · Night rescue'];
+ target.innerHTML=D.levels.map((m,i)=>'<article class="mission-card mission-'+i+'"><div class="mission-preview"><div class="preview-label"><span>SECTOR 0'+(i+1)+'</span><span>'+types[i].split(' · ')[0]+'</span></div><div class="mini-map" data-mini="'+i+'" aria-hidden="true"></div><div class="preview-bottom"><span>2 SOS SIGNALS</span><span>8 × 8 GRID</span></div></div><div class="mission-body"><div class="mission-meta">'+types[i]+'</div><h3>'+m.name+'</h3><p>'+m.description.replace(' Find both SOS beacons using the robot camera.','')+'</p>'+(full?'<div class="mission-details"><span>Battery <b>18 units</b></span><span>Move limit <b>100</b></span></div>':'')+'<button class="primary mission-launch" data-launch="'+i+'">Deploy <span>→</span></button></div></article>').join('');
+ target.querySelectorAll('[data-mini]').forEach(el=>populateMiniMap(el,D.levels[Number(el.dataset.mini)]));
+ target.querySelectorAll('[data-launch]').forEach(b=>b.addEventListener('click',()=>launchMission(Number(b.dataset.launch))));
+}
+populateMiniMap($('hero-minimap'),D.levels[0]);missionCards($('home-missions'),false);missionCards($('mission-list'),true);
+$('home-mission-count').textContent=D.levels.length;$('home-episodes').textContent=fmt(D.levels.reduce((n,m)=>n+m.episodes,0));
+const totalSuccess=D.levels.reduce((n,m)=>n+m.trained.successes,0),totalTests=D.levels.reduce((n,m)=>n+m.trained.n,0),randomSuccess=D.levels.reduce((n,m)=>n+m.baseline.successes,0);
+$('results-overview').innerHTML='<div class="result-stat"><small>Trained success rate</small><strong>'+Math.round(totalSuccess/totalTests*100)+'%</strong><p>'+totalSuccess+' / '+totalTests+' successful trials</p></div><div class="result-stat"><small>Random success rate</small><strong class="loss">'+Math.round(randomSuccess/totalTests*100)+'%</strong><p>'+randomSuccess+' / '+totalTests+' successful trials</p></div><div class="result-stat"><small>Training episodes</small><strong>'+fmt(D.levels.reduce((n,l)=>n+l.episodes,0))+'</strong><p>'+D.levels.length+' separate Q-tables</p></div>';
+$('results-rows').innerHTML=D.levels.map(m=>'<tr><td>'+m.name+'</td><td class="success">'+m.trained.success_rate+'%</td><td>'+m.baseline.success_rate+'%</td><td>'+m.trained.mean_reward.toFixed(2)+'</td><td>'+m.trained.mean_steps_success.toFixed(2)+'</td></tr>').join('');
+$('play-lab').onclick=()=>{if(!training&&labs[level].episodes>0)launchMission(level,'lab');};
+window.addEventListener('hashchange',showScreen);
+try{let url=new URL(location.href);let changed=false;for(const key of [...url.searchParams.keys()]){if(key.startsWith('utm_')){url.searchParams.delete(key);changed=true;}}if(changed)history.replaceState(null,'',url.href);}catch{}
+if(location.protocol==='file:'){document.querySelector('.source-link').hidden=true;}
+showScreen();

@@ -30,7 +30,7 @@ class TestAgent(unittest.TestCase):
         self.assertAlmostEqual(a.vals(s)[1],2.2+.22*(2+.96*4-2.2))
     def test_trained_model(self):
         path=Path("model.js") if Path("model.js").exists() else Path("dist/model.js")
-        for level in (0,1):
+        for level in range(len(MAPS)):
             e,a,d=load(path,level)
             for energy in range(12,19):
                 x=run_episode(e,a,random.Random(1),energy)

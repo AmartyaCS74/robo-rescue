@@ -103,7 +103,7 @@ function render(){
  $('mission-state').innerHTML='<i></i>'+phase;$('mission-state').classList.toggle('failed',done&&mask!==env.all);
  $('phase').textContent=done?(mask===env.all?'Complete':'Terminated'):running?'In progress':turn?'Paused / ready':'Standby';
  const manual=$('mode').value==='manual';$('manual').hidden=!manual;$('start').hidden=manual;$('step').hidden=manual;
- $('start').disabled=done||training;$('step').disabled=done||running||training;$('start').textContent=running?'Ⅱ Pause AI':'▶ Start AI';
+ $('start').disabled=done||training;$('step').disabled=done||running||training;$('start').textContent=running?'Ⅱ Pause AI':'Start';
  $('mode').disabled=running||training;$('mission').disabled=running||training;$('energy').disabled=running||training;
  $('manual').querySelectorAll('button').forEach(b=>b.disabled=done||training);
  $('agent-label').textContent=manual?'Manual':$('mode').value==='random'?'Random':$('mode').value==='lab'?'Lab Q-table':'Q-Learning';

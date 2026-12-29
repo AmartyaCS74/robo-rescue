@@ -5,7 +5,7 @@ WINDOWS OFFLINE DEMO
 1. Right-click Robo_Rescue_Source.zip > Extract All.
 2. Open the extracted folder and double-click index.html (Chrome or Edge).
 3. Select Old Town or Industrial District. Default is trained AI.
-4. Click Start AI to watch autonomous evacuation. Pause or Step AI to inspect
+4. Click Start to watch autonomous evacuation. Pause or Step AI to inspect
    the Q-values. Select Manual for arrow keys/WASD or directional buttons.
    Click an adjacent tile on the map in manual mode if desired.
 5. Compare Trained AI with Random Agent. Explore learning & evaluation
